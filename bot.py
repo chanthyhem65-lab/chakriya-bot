@@ -1390,17 +1390,15 @@ def _wav_to_mp3_bytes(wav_bytes: bytes) -> bytes | None:
         logger.warning(f"WAV to MP3 conversion error: {e}")
         return None
 
+_VOICE_DIAG = {"engine": "not_run", "edge_err": "", "gemini_err": "", "ts": 0}
+
 def _generate_gemini_tts_sync(text: str) -> bytes | None:
-    """Tier-1 Expressive Studio Khmer Female Voice via Gemini 3.8 Flash TTS (Aoede female voice)."""
+    """Natural Human-Like Khmer Female Voice via Gemini 2.5 Studio TTS (Kore female voice, pure Khmer prompt only)."""
     try:
-        # Limit to ~1600 chars for fast, crisp studio WAV under Telegram limits
         speech_txt = text[:1600]
-        prompt = (
-            "Read the following Khmer text aloud word-for-word with crystal-clear articulation, "
-            "accurate pronunciation of every single syllable, and a warm, sweet, intelligent, melodious female voice. "
-            "Do not skip, summarize, or alter any word:\n\n" + speech_txt
-        )
-        for tts_model in ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"):
+        # Pure Khmer prompt only so model stays locked in 1 single Khmer female voice with zero English bleed!
+        prompt = "សូមអានអត្ថបទខ្មែរខាងក្រោមនេះឱ្យច្បាស់ៗមួយតួៗ ដោយសំឡេងនារីខ្មែរតែម្នាក់គត់ ផ្អែមល្ហែម និងធម្មជាតិដូចមនុស្សពិត៖\n\n" + speech_txt
+        for tts_model in ("gemini-2.5-flash-preview-tts",):
             try:
                 res = ai_client.models.generate_content(
                     model=tts_model,
@@ -1409,7 +1407,7 @@ def _generate_gemini_tts_sync(text: str) -> bytes | None:
                         response_modalities=["AUDIO"],
                         speech_config=types.SpeechConfig(
                             voice_config=types.VoiceConfig(
-                                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name="Aoede")
+                                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name="Kore")
                             )
                         ),
                     ),
@@ -1418,13 +1416,15 @@ def _generate_gemini_tts_sync(text: str) -> bytes | None:
                 for p in parts:
                     inline = getattr(p, "inline_data", None)
                     if inline and inline.data and len(inline.data) > 1000:
-                        logger.info(f"Generated expressive voice via {tts_model}: {len(inline.data)} bytes")
+                        logger.info(f"Generated human-like Khmer voice via {tts_model} (Kore): {len(inline.data)} bytes")
                         return bytes(inline.data)
             except Exception as me:
+                _VOICE_DIAG["gemini_err"] = str(me)[:150]
                 logger.warning(f"Gemini TTS {tts_model} fallback: {str(me)[:100]}")
                 continue
         return None
     except Exception as e:
+        _VOICE_DIAG["gemini_err"] = str(e)[:150]
         logger.warning(f"Gemini TTS error: {e}")
         return None
 
@@ -1488,17 +1488,35 @@ async def generate_voice_reply(text: str) -> io.BytesIO | None:
                 if not chunk_ok:
                     raise RuntimeError(f"Edge TTS failed on chunk {idx+1}")
             if len(edge_buf) > 500:
+                _VOICE_DIAG.update({"engine": "edge_tts_sreymom", "edge_err": "", "ts": int(time.time())})
                 buf = io.BytesIO(bytes(edge_buf))
                 buf.seek(0)
                 buf.name = "chakriya_voice.mp3"
                 return buf
         except Exception as edge_err:
-            logger.warning(f"Edge TTS primary failed, switching to Google Khmer TTS fallback: {edge_err}")
+            _VOICE_DIAG["edge_err"] = str(edge_err)[:150]
+            logger.warning(f"Edge TTS primary failed: {edge_err}")
 
-        # Layer 2: Bulletproof Google Khmer TTS Fallback
+        # Layer 2 (Human-Like Studio Fallback if Edge TTS is blocked on Cloud IP): Gemini 2.5 Kore -> MP3
+        try:
+            g_wav = await asyncio.to_thread(_generate_gemini_tts_sync, clean_speech)
+            if g_wav and len(g_wav) > 1000:
+                mp3_bytes = await asyncio.to_thread(_wav_to_mp3_bytes, g_wav)
+                if mp3_bytes and len(mp3_bytes) > 500:
+                    _VOICE_DIAG.update({"engine": "gemini_25_kore_mp3", "ts": int(time.time())})
+                    buf = io.BytesIO(mp3_bytes)
+                    buf.seek(0)
+                    buf.name = "chakriya_voice.mp3"
+                    return buf
+        except Exception as gk_err:
+            _VOICE_DIAG["gemini_err"] = str(gk_err)[:150]
+            logger.warning(f"Gemini Kore TTS fallback failed: {gk_err}")
+
+        # Layer 3: Final Google Khmer TTS Fallback
         try:
             g_bytes = await asyncio.to_thread(_generate_google_khmer_tts_sync, clean_speech[:1800])
             if g_bytes and len(g_bytes) > 500:
+                _VOICE_DIAG.update({"engine": "google_translate_tts", "ts": int(time.time())})
                 buf = io.BytesIO(g_bytes)
                 buf.seek(0)
                 buf.name = "chakriya_voice.mp3"
@@ -4099,9 +4117,14 @@ def run_health_check_server():
                 self.end_headers()
             def do_GET(self):
                 self.send_response(200)
-                self.send_header("Content-type", "text/plain; charset=utf-8")
-                self.end_headers()
-                self.wfile.write("Chakriya AI Bot is Online 24/7!".encode("utf-8"))
+                if self.path == "/diag":
+                    self.send_header("Content-type", "application/json; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(json.dumps(_VOICE_DIAG, ensure_ascii=False).encode("utf-8"))
+                else:
+                    self.send_header("Content-type", "text/plain; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write("Chakriya AI Bot is Online 24/7!".encode("utf-8"))
             def log_message(self, format, *args):
                 pass
         try:
