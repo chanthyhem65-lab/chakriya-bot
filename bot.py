@@ -1339,6 +1339,21 @@ def normalize_khmer_for_speech(text: str) -> str:
         (r'\bTHB\b', 'បាត'),
         (r'\bKHR\b', 'រៀល'),
         (r'\bOK\b', 'អូខេ'),
+        (r'\bAds\b', 'អែដ'),
+        (r'\bLive\b', 'ឡាយ'),
+        (r'\bHook\b', 'ហ៊ុក'),
+        (r'\bScript\b', 'ស្គ្រីប'),
+        (r'\bOnline\b', 'អនឡាញ'),
+        (r'\bVoice\b', 'សំឡេង'),
+        (r'\bStudio\b', 'ស្ទូឌីយ៉ូ'),
+        (r'\bRender\b', 'រ៉េនឌ័រ'),
+        (r'\bGitHub\b', 'ហ្គីតហាប់'),
+        (r'\bGoogle\b', 'ហ្គូហ្គល'),
+        (r'\bAdmin\b', 'អេដមីន'),
+        (r'\bPage\b', 'ផេក'),
+        (r'\bReels\b', 'រៀល'),
+        (r'\bShare\b', 'ស៊ែរ'),
+        (r'\bSave\b', 'សេវ'),
     ]
     for pat, rep in en_to_km:
         t = re.sub(pat, rep, t, flags=re.IGNORECASE)
@@ -1445,30 +1460,19 @@ async def generate_voice_reply(text: str) -> io.BytesIO | None:
         if not clean_speech:
             return None
 
-        # Layer 0 (Priority Option 1): VANN-SITHA-Voice-Studio (Need One Audio) when online
+        # Layer 1 (Primary Real-Time Human Voice): Microsoft Sreymom Neural (rate=-4%, pitch=+0Hz -> ultra-clear, natural human cadence)
         try:
-            vs_bytes = await asyncio.to_thread(_generate_voice_studio_sync, clean_speech)
-            if vs_bytes and len(vs_bytes) > 500:
-                buf = io.BytesIO(vs_bytes)
-                buf.seek(0)
-                buf.name = "chakriya_studio_voice.mp3"
-                return buf
-        except Exception as vs_err:
-            logger.warning(f"Voice Studio skipped, falling back to Cloud TTS: {vs_err}")
-
-        # Layer 1: Dedicated Single-Speaker Native Khmer Female Neural Voice (Microsoft Sreymom Neural)
-        try:
-            edge_chunks = _split_speech_chunks(clean_speech, 650)
+            edge_chunks = _split_speech_chunks(clean_speech, 450)
             edge_buf = bytearray()
             for idx, ch in enumerate(edge_chunks):
                 chunk_ok = False
-                for attempt in range(2):
+                for attempt in range(3):
                     try:
                         communicate = edge_tts.Communicate(
                             ch,
                             voice="km-KH-SreymomNeural",
-                            rate="+0%",
-                            pitch="+1Hz"
+                            rate="-4%",
+                            pitch="+0Hz"
                         )
                         part = bytearray()
                         async for item in communicate.stream():
