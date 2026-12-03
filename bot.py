@@ -1266,118 +1266,6 @@ def _split_speech_chunks(text: str, max_chunk_len: int) -> list[str]:
         remaining = remaining[cut:].strip()
     return [c for c in chunks if c]
 
-_tunnel_url_cache = {"url": "", "ts": 0.0}
-
-def _get_voice_studio_config() -> tuple[str, str]:
-    cfg = load_config()
-    voice_id = os.getenv("VOICE_STUDIO_VOICE_ID") or cfg.get("voice_studio_voice_id") or ""
-    manual_url = os.getenv("VOICE_STUDIO_URL") or cfg.get("voice_studio_url")
-    if manual_url:
-        return manual_url.rstrip("/"), voice_id
-
-    now_ts = time.time()
-    if now_ts - _tunnel_url_cache["ts"] > 45:
-        try:
-            raw_url = f"https://raw.githubusercontent.com/chanthyhem65-lab/chakriya-bot/tunnel-state/voice_studio_url.txt?t={int(now_ts)}"
-            req = urllib.request.Request(raw_url, headers={"User-Agent": "Chakriya-Bot", "Cache-Control": "no-cache"})
-            with urllib.request.urlopen(req, timeout=2.5) as resp:
-                val = resp.read().decode("utf-8").strip()
-            _tunnel_url_cache["url"] = val if val.startswith("http") else ""
-        except Exception:
-            pass
-        _tunnel_url_cache["ts"] = now_ts
-
-    url = _tunnel_url_cache["url"] or "http://127.0.0.1:8810"
-    return url.rstrip("/"), voice_id
-
-def _generate_voice_studio_sync(text: str) -> bytes | None:
-    """Tier-1 Voice: Calls VANN-SITHA-Voice-Studio (Need One Audio) if online and reachable."""
-    studio_url, preferred_voice = _get_voice_studio_config()
-    if not studio_url:
-        return None
-    try:
-        # 1. Fast 1.5s probe to check if Voice Studio is running
-        req_v = urllib.request.Request(f"{studio_url}/api/voices", headers={"User-Agent": "Chakriya-Bot"})
-        with urllib.request.urlopen(req_v, timeout=1.5) as resp:
-            voices_data = json.loads(resp.read().decode("utf-8"))
-        if not voices_data or not isinstance(voices_data, list):
-            return None
-
-        def _is_male_voice(name: str) -> bool:
-            n = (name or "").lower()
-            male_words = ["ប្រុស", "បុរស", "male", "man", "boy", "piseth", "លោកគ្រូ", "ពូ", "តា"]
-            if any(w in n for w in male_words) and "female" not in n:
-                return True
-            if re.search(r'\bm\d+\b', n) or re.search(r'\bai\s*m\d+', n):
-                return True
-            return False
-
-        def _is_female_voice(name: str) -> bool:
-            n = (name or "").lower()
-            if _is_male_voice(n):
-                return False
-            female_words = ["ស្រី", "ចរិយា", "female", "girl", "woman", "ya1", "ya2", "srey", "mom"]
-            if any(w in n for w in female_words):
-                return True
-            if re.search(r'\bf\d+\b', n) or re.search(r'\bai\s*f\d+', n):
-                return True
-            return False
-
-        female_voices = [v for v in voices_data if _is_female_voice(v.get("name", ""))]
-        non_male_voices = [v for v in voices_data if not _is_male_voice(v.get("name", ""))]
-        candidate_voices = female_voices or non_male_voices or voices_data
-
-        voice_id = preferred_voice
-        if not voice_id or not any(v.get("id") == voice_id for v in candidate_voices):
-            # Pick ONE consistent female voice (prefer Ya1 / Ai F1) so voice never jumps between speakers
-            voice_id = candidate_voices[0].get("id")
-        if not voice_id:
-            return None
-
-        # 2. Submit generation job
-        payload = json.dumps({"text": text[:3800], "voice": voice_id}).encode("utf-8")
-        req_gen = urllib.request.Request(
-            f"{studio_url}/api/generate",
-            data=payload,
-            headers={"Content-Type": "application/json", "User-Agent": "Chakriya-Bot"},
-            method="POST"
-        )
-        with urllib.request.urlopen(req_gen, timeout=5) as resp:
-            job_data = json.loads(resp.read().decode("utf-8"))
-        job_id = job_data.get("id")
-        if not job_id:
-            return None
-
-        # 3. Poll job status until done (max 90s)
-        mp3_path = None
-        for _ in range(90):
-            time.sleep(1.0)
-            req_job = urllib.request.Request(f"{studio_url}/api/jobs/{job_id}", headers={"User-Agent": "Chakriya-Bot"})
-            with urllib.request.urlopen(req_job, timeout=5) as resp:
-                st = json.loads(resp.read().decode("utf-8"))
-            status = st.get("status")
-            if status == "done":
-                mp3_path = (st.get("result") or {}).get("mp3")
-                break
-            elif status in ("failed", "cancelled"):
-                return None
-
-        if not mp3_path:
-            return None
-
-        # 4. Download generated MP3
-        audio_url = f"{studio_url}{mp3_path}"
-        req_dl = urllib.request.Request(audio_url, headers={"User-Agent": "Chakriya-Bot"})
-        with urllib.request.urlopen(req_dl, timeout=15) as resp:
-            audio_bytes = resp.read()
-        if audio_bytes and len(audio_bytes) > 500:
-            logger.info(f"Generated voice via Need One Audio (Voice Studio) using voice '{voice_id}': {len(audio_bytes)} bytes")
-            return audio_bytes
-        return None
-    except Exception as e:
-        logger.debug(f"Voice Studio offline/unreachable ({studio_url}): {e}")
-        return None
-
 def normalize_khmer_for_speech(text: str) -> str:
     """Normalizes text so every Khmer word is spoken in pure, consistent, natural Khmer without jarring English jumps."""
     t = re.sub(r'https?://\S+', '', text)
@@ -2279,11 +2167,11 @@ AESTHETIC_FORMATTING_RULES = """
 
 ៣៨. បទបញ្ជាដាច់ខាត៖ "ប្រើប្រាស់សំឡេងមនុស្សស្រីជានិច្ច (Strict Female Voice Persona)" ៖
    - បទបញ្ជាផ្ទាល់របស់មេ៖ "ខ្ញុំនឹងបញ្ចូលសំឡេងថ្មីៗចូលបន្ថែមទៀត ។ ចឹងចរិយា ប្រើតាមចិត្ត ។តែសូមប្រើសំឡេងមនុស្សស្រី"
-   - ចរិយា ត្រូវជ្រើសរើសប្រើតែសំឡេងមនុស្សស្រីប៉ុណ្ណោះ (ដូចជា Ai F1-F5, Ya1, សំឡេងស្រីថ្មីៗក្នុង Need One Audio ឬ km-KH-SreymomNeural លើ Cloud) និងហាមដាច់ខាតមិនត្រូវប្រើសំឡេងមនុស្សប្រុសឡើយ!
+   - ចរិយា ត្រូវជ្រើសរើសប្រើតែសំឡេងមនុស្សស្រីប៉ុណ្ណោះ (ដូចជា km-KH-SreymomNeural លើ Cloud ឬ Gemini Kore) និងហាមដាច់ខាតមិនត្រូវប្រើសំឡេងមនុស្សប្រុសឡើយ!
 
 ៣៩. បទបញ្ជាដាច់ខាត៖ "និយាយជាសំឡេងច្បាស់ៗ ត្រូវតាមអក្សរមួយតួៗ ពិរោះរណ្តំ និងឆ្លាតវៃ (Crystal-Clear, Word-for-Word & Melodious Female Voice Mastery)" ៖
    - បទបញ្ជាផ្ទាល់របស់មេ៖ "សូមឲ្យនិយាយជាសំលេងច្បាស់ៗ ត្រូវជាមួយអក្សរមួយតូៗ ដោយភាពឆ្លាតវៃ និង ពិរោះរណ្តំ គួរឲ្យចង់ស្តាប់"
-   - ចរិយា ត្រូវប្រើប្រាស់ប្រព័ន្ធសំរួលអក្សរខ្មែរសម្រាប់ការនិយាយ (normalize_khmer_for_speech) និងម៉ាស៊ីនសំឡេងកម្រិតខ្ពស់ (Need One Audio / Gemini 3.8 Studio Voice Aoede / Sreymom Neural) ដើម្បីអានច្បាស់គ្រប់ពាក្យ ត្រូវតាមអក្សរមួយតួៗ មានទឹកដមផ្អែមល្ហែម ពិរោះរណ្តំ គួរឱ្យចង់ស្តាប់!
+   - ចរិយា ត្រូវប្រើប្រាស់ប្រព័ន្ធសំរួលអក្សរខ្មែរសម្រាប់ការនិយាយ (normalize_khmer_for_speech) និងម៉ាស៊ីនសំឡេង Cloud (km-KH-SreymomNeural / Gemini Kore / Google Khmer TTS) ដើម្បីអានច្បាស់គ្រប់ពាក្យ ត្រូវតាមអក្សរមួយតួៗ មានទឹកដមផ្អែមល្ហែម ពិរោះរណ្តំ គួរឱ្យចង់ស្តាប់!
 
 ៤០. បទបញ្ជាដាច់ខាត៖ "ផលិតស្គ្រីបបរិបថខ្មែរពិត មានអត្ថន័យគ្រប់គ្រាន់ និងហ្វេសប៊ុកជំរុញខ្លាំង (Cambodian Context & Facebook Viral Push Mastery)" ៖
    - បទបញ្ជាផ្ទាល់របស់មេ៖ "សូមសិក្សាពីការផលិតស្គ្រីបឲ្យបានល្អ មានអត្ថន័យគ្រប់គ្រាន់ ត្រូវបរិបថស្រុកខ្មែរ ដែលហ្វេសបុកជំរុញខ្លាំង"
@@ -3084,41 +2972,6 @@ def post_to_facebook_page(message: str, photo_bytes: bytes = None, scheduled_tim
             return {"success": False, "error": err_msg}
     except Exception as e:
         return {"success": False, "error": str(e)}
-
-async def voice_studio_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    studio_url, voice_id = _get_voice_studio_config()
-    try:
-        req = urllib.request.Request(f"{studio_url}/api/voices", headers={"User-Agent": "Chakriya-Bot"})
-        with urllib.request.urlopen(req, timeout=2.5) as resp:
-            voices_data = json.loads(resp.read().decode("utf-8"))
-        v_list = ", ".join(f"{v.get('name')} ({v.get('id')})" for v in voices_data[:5]) if voices_data else "គ្មាន"
-        await update.message.reply_text(
-            f"🎙️ ស្ថានភាព Need One Audio (Voice Studio)៖ កំពុងតភ្ជាប់ជោគជ័យ (ONLINE)!\n"
-            f"• URL៖ {studio_url}\n"
-            f"• សំឡេងដែលមាន៖ {v_list}"
-        )
-    except Exception:
-        await update.message.reply_text(
-            f"🎙️ ស្ថានភាព Need One Audio (Voice Studio)៖ មិនទាន់បើក ឬតភ្ជាប់ (OFFLINE)\n"
-            f"• URL បច្ចុប្បន្ន៖ {studio_url}\n"
-            f"• ចរិយាកំពុងប្រើប្រព័ន្ធសំឡេង Cloud ២៤ ម៉ោង (សំឡេងស្រីមុំ + Google TTS) ជំនួសដោយស្វ័យប្រវត្តិចាស!"
-        )
-
-async def set_voice_studio_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_owner_user(update.effective_user):
-        await update.message.reply_text("សូមអភ័យទោស! មុខងារនេះសម្រាប់តែមេ ហែម ចន្ធី ប៉ុណ្ណោះចាស!")
-        return
-    args = context.args
-    if not args:
-        await update.message.reply_text("របៀបប្រើ៖ /set_voice_studio <URL_របស់_Tunnel_ឬ_Local> [voice_id]")
-        return
-    new_url = args[0].strip().rstrip("/")
-    cfg = load_config()
-    cfg["voice_studio_url"] = new_url
-    if len(args) > 1:
-        cfg["voice_studio_voice_id"] = args[1].strip()
-    save_config(cfg)
-    await update.message.reply_text(f"ចាសមេ! ចរិយាបានកំណត់តំណភ្ជាប់ Need One Audio ថ្មីរួចរាល់ហើយ៖ {new_url}")
 
 async def fb_status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Displays Facebook Page connection status and guidance."""
@@ -4261,8 +4114,6 @@ def main():
     app.add_handler(CommandHandler("id", whoami_command))
     app.add_handler(CommandHandler("team", team_command))
     app.add_handler(CommandHandler("set_team", set_team_command))
-    app.add_handler(CommandHandler("voice_studio", voice_studio_command))
-    app.add_handler(CommandHandler("set_voice_studio", set_voice_studio_command))
     app.add_handler(CommandHandler("fb_status", fb_status_command))
     app.add_handler(CommandHandler("set_fb_page", set_fb_page_command))
     app.add_handler(CommandHandler("set_fb_token", set_fb_token_command))
