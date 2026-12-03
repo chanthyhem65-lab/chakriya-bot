@@ -1467,6 +1467,7 @@ def _wav_to_mp3_bytes(wav_bytes: bytes) -> bytes | None:
         return None
 
 _VOICE_DIAG = {"engine": "not_run", "edge_err": "", "gemini_err": "", "ts": 0}
+_AI_DIAG = {"build": "2026-12-03-diag", "last_ok_model": "", "last_ok_ts": 0, "last_errors": {}}
 
 def _generate_gemini_tts_sync(text: str) -> bytes | None:
     """Natural Human-Like Khmer Female Voice via Gemini 2.5 Studio TTS (Kore female voice, pure Khmer prompt only)."""
@@ -2683,6 +2684,8 @@ def generate_ai_reply(user, chat_id: int, user_message: str, photo_bytes: bytes 
                         raise think_err
 
                 if response and hasattr(response, "text") and response.text:
+                    _AI_DIAG["last_ok_model"] = model_name
+                    _AI_DIAG["last_ok_ts"] = int(time.time())
                     clean_reply = clean_text_formatting(response.text)
                     clean_reply = enforce_salutation_safety(clean_reply, is_boss, user_info["salutation"])
                     if not is_boss:
@@ -2706,6 +2709,7 @@ def generate_ai_reply(user, chat_id: int, user_message: str, photo_bytes: bytes 
                     return clean_reply
             except Exception as e:
                 err_str = str(e)
+                _AI_DIAG["last_errors"][model_name] = err_str[:220]
                 logger.warning(f"Error with model {model_name} (attempt {attempt + 1}): {err_str[:120]}")
                 # If 429 or 503, put model on short cooldown (120s for PerDay limit, 20s for transient RPM) and jump immediately to next model!
                 if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str or "503" in err_str or "UNAVAILABLE" in err_str:
@@ -4216,7 +4220,7 @@ def run_health_check_server():
                 if self.path == "/diag":
                     self.send_header("Content-type", "application/json; charset=utf-8")
                     self.end_headers()
-                    self.wfile.write(json.dumps(_VOICE_DIAG, ensure_ascii=False).encode("utf-8"))
+                    self.wfile.write(json.dumps({"voice": _VOICE_DIAG, "ai": _AI_DIAG}, ensure_ascii=False).encode("utf-8"))
                 else:
                     self.send_header("Content-type", "text/plain; charset=utf-8")
                     self.end_headers()
