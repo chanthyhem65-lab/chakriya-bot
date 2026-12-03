@@ -1542,12 +1542,12 @@ async def generate_voice_reply(text: str) -> io.BytesIO | None:
             edge_buf = bytearray()
             for idx, ch in enumerate(edge_chunks):
                 chunk_ok = False
-                for attempt in range(3):
+                for attempt in range(2):
                     try:
                         communicate = edge_tts.Communicate(
                             ch,
                             voice="km-KH-SreymomNeural",
-                            rate="-4%",
+                            rate="+0%",
                             pitch="+0Hz"
                         )
                         part = bytearray()
@@ -1560,7 +1560,7 @@ async def generate_voice_reply(text: str) -> io.BytesIO | None:
                             break
                     except Exception as ce:
                         logger.warning(f"Edge TTS chunk {idx+1} attempt {attempt+1} error: {ce}")
-                        await asyncio.sleep(0.5)
+                        await asyncio.sleep(0.2)
                 if not chunk_ok:
                     raise RuntimeError(f"Edge TTS failed on chunk {idx+1}")
             if len(edge_buf) > 500:
@@ -2660,7 +2660,9 @@ def generate_ai_reply(user, chat_id: int, user_message: str, photo_bytes: bytes 
                     "system_instruction": full_system_prompt,
                     "temperature": 0.3 if is_deep_strategic else 0.4,
                 }
-                if is_deep_strategic and any(x in model_name for x in ["3.5-flash", "3.6-flash", "3.8-flash", "3-flash-preview"]) and "lite" not in model_name:
+                if "gemini-4-" in model_name:
+                    cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="medium" if is_deep_strategic else "low")
+                elif is_deep_strategic and any(x in model_name for x in ["3.5-flash", "3.6-flash", "3.8-flash", "3-flash-preview"]) and "lite" not in model_name:
                     cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=1024)
 
                 try:
@@ -2707,7 +2709,7 @@ def generate_ai_reply(user, chat_id: int, user_message: str, photo_bytes: bytes 
                 logger.warning(f"Error with model {model_name} (attempt {attempt + 1}): {err_str[:120]}")
                 # If 429 or 503, put model on short cooldown (120s for PerDay limit, 20s for transient RPM) and jump immediately to next model!
                 if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str or "503" in err_str or "UNAVAILABLE" in err_str:
-                    cd_sec = 180 if "PerDay" in err_str else 20
+                    cd_sec = 180 if "PerDay" in err_str else 60
                     _MODEL_COOLDOWN[model_name] = time.time() + cd_sec
                     break
                 if attempt == 0:
