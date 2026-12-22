@@ -780,6 +780,22 @@ def _do_fetch_sheet_data_sync() -> str:
         monthly_data = {}
         daily_data = {}
         seen_customers = set()
+        overall_kp_cans = 0
+        overall_emmi_boxes = 0
+
+        def _split_products(qty: int, cost_val: float) -> tuple[int, int]:
+            if qty <= 0:
+                return 0, 0
+            if cost_val > 0:
+                uc = cost_val / qty
+                if abs(uc - 19.0) < 0.5:
+                    return 0, qty
+                if abs(uc - 24.0) < 0.5:
+                    return qty, 0
+                kp_est = round((cost_val - 19.0 * qty) / 5.0)
+                if 0 <= kp_est <= qty and abs((24.0 * kp_est + 19.0 * (qty - kp_est)) - cost_val) < 1.0:
+                    return kp_est, qty - kp_est
+            return qty, 0
 
         month_order = {"Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6, "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12}
 
@@ -810,6 +826,9 @@ def _do_fetch_sheet_data_sync() -> str:
             cans = int(parse_sheet_num(r[6])) if len(r) > 6 else 1
             rev = parse_sheet_num(r[8]) if len(r) > 8 else 0.0
             cost = parse_sheet_num(r[9]) if len(r) > 9 else 0.0
+            kp_units, emmi_units = _split_products(cans, cost)
+            overall_kp_cans += kp_units
+            overall_emmi_boxes += emmi_units
             delivery_fee = parse_sheet_num(r[10]) if len(r) > 10 else 0.0
             boost_fee = parse_sheet_num(r[11]) if len(r) > 11 else 0.0
             prof = parse_sheet_num(r[13]) if len(r) > 13 else 0.0
@@ -833,6 +852,8 @@ def _do_fetch_sheet_data_sync() -> str:
                     "label": m_label,
                     "orders": 0,
                     "cans": 0,
+                    "kp_cans": 0,
+                    "emmi_boxes": 0,
                     "rev": 0.0,
                     "cost": 0.0,
                     "boost": 0.0,
@@ -846,6 +867,8 @@ def _do_fetch_sheet_data_sync() -> str:
             mo = monthly_data[m_key]
             mo["orders"] += 1
             mo["cans"] += cans
+            mo["kp_cans"] += kp_units
+            mo["emmi_boxes"] += emmi_units
             mo["rev"] += rev
             mo["cost"] += cost
             mo["boost"] += boost_fee
@@ -861,9 +884,11 @@ def _do_fetch_sheet_data_sync() -> str:
                 mo["new_customers"] += 1
 
             if norm_s not in mo["sellers"]:
-                mo["sellers"][norm_s] = {"orders": 0, "cans": 0, "rev": 0.0, "prof": 0.0, "boost": 0.0}
+                mo["sellers"][norm_s] = {"orders": 0, "cans": 0, "kp_cans": 0, "emmi_boxes": 0, "rev": 0.0, "prof": 0.0, "boost": 0.0}
             mo["sellers"][norm_s]["orders"] += 1
             mo["sellers"][norm_s]["cans"] += cans
+            mo["sellers"][norm_s]["kp_cans"] += kp_units
+            mo["sellers"][norm_s]["emmi_boxes"] += emmi_units
             mo["sellers"][norm_s]["rev"] += rev
             mo["sellers"][norm_s]["prof"] += prof
             mo["sellers"][norm_s]["boost"] += boost_fee
@@ -874,6 +899,8 @@ def _do_fetch_sheet_data_sync() -> str:
                 daily_data[d_clean] = {
                     "orders": 0,
                     "cans": 0,
+                    "kp_cans": 0,
+                    "emmi_boxes": 0,
                     "rev": 0.0,
                     "prof": 0.0,
                     "boost": 0.0,
@@ -882,13 +909,17 @@ def _do_fetch_sheet_data_sync() -> str:
             d_obj = daily_data[d_clean]
             d_obj["orders"] += 1
             d_obj["cans"] += cans
+            d_obj["kp_cans"] += kp_units
+            d_obj["emmi_boxes"] += emmi_units
             d_obj["rev"] += rev
             d_obj["prof"] += prof
             d_obj["boost"] += boost_fee
             if norm_s not in d_obj["sellers"]:
-                d_obj["sellers"][norm_s] = {"orders": 0, "cans": 0}
+                d_obj["sellers"][norm_s] = {"orders": 0, "cans": 0, "kp_cans": 0, "emmi_boxes": 0}
             d_obj["sellers"][norm_s]["orders"] += 1
             d_obj["sellers"][norm_s]["cans"] += cans
+            d_obj["sellers"][norm_s]["kp_cans"] += kp_units
+            d_obj["sellers"][norm_s]["emmi_boxes"] += emmi_units
 
         sorted_months = sorted([k for k in monthly_data.keys() if k != "Unknown"])
         latest_month_key = sorted_months[-1] if sorted_months else None
@@ -896,7 +927,7 @@ def _do_fetch_sheet_data_sync() -> str:
         lines = [
             "📊 ទិន្នន័យជាក់ស្តែងពី Google Sheets Bostar Group (Link ផ្លូវការផ្ទាល់) ៖",
             f"• តំណភ្ជាប់ផ្ទាល់ (Live Link) ៖ https://docs.google.com/spreadsheets/d/1TORglwVLcO5pIb0IIITM6PFJ6GzchWstQJvNLSfVDI8",
-            f"• សរុបរួមគ្រប់ខែ (Overall All-Time Total) ៖ {overall_cans} កំប៉ុង | ចំណូល: {overall_rev} | ថ្លៃប៊ូត Ads: {overall_boost} | ប្រាក់ចំណេញសរុប: {overall_prof}\n"
+            f"• សរុបរួមគ្រប់ខែ (Overall All-Time Total) ៖ {overall_cans} សរុប (Kidney Pro/យ៉ុងលាំង: {overall_kp_cans:,} កំប៉ុង | EmMi: {overall_emmi_boxes:,} ប្រអប់) | ចំណូល: {overall_rev} | ថ្លៃប៊ូត Ads: {overall_boost} | ប្រាក់ចំណេញសរុប: {overall_prof}\n"
         ]
 
         if latest_month_key:
@@ -908,7 +939,7 @@ def _do_fetch_sheet_data_sync() -> str:
 
             lines.append(f"🔥 ទិន្នន័យខែចុងក្រោយបំផុត ({lm['label']}) ៖")
             lines.append(f"• ចំនួនការកុម្ម៉ង់សរុប ៖ {lm['orders']:,} Orders")
-            lines.append(f"• ចំនួនលក់ Kidney Pro ៖ {lm['cans']:,} កំប៉ុង")
+            lines.append(f"• ចំនួនលក់សរុប ៖ {lm['cans']:,} (Kidney Pro/យ៉ុងលាំង: {lm['kp_cans']:,} កំប៉ុង | EmMi: {lm['emmi_boxes']:,} ប្រអប់)")
             lines.append(f"• ចំណូលខែនេះ ៖ ${lm['rev']:,.2f}")
             lines.append(f"• ថ្លៃប៊ូត Ads ខែនេះ ៖ ${lm['boost']:,.2f}")
             lines.append(f"• ប្រាក់ចំណេញដុល ៖ ${lm['prof']:,.2f}")
@@ -922,14 +953,14 @@ def _do_fetch_sheet_data_sync() -> str:
             sorted_sellers = sorted(lm["sellers"].items(), key=lambda x: (x[1]["cans"], x[1]["orders"]), reverse=True)
             for rank, (s_name, st) in enumerate(sorted_sellers, 1):
                 stk = stickers.get(rank, "•")
-                lines.append(f"{stk} {rank} — {s_name} — {st['cans']} កំប៉ុង ({st['orders']} Orders | ចំណូល: ${st['rev']:,.2f})")
+                lines.append(f"{stk} {rank} — {s_name} — Kidney Pro/យ៉ុងលាំង {st['kp_cans']} កំប៉ុង + EmMi {st['emmi_boxes']} ប្រអប់ ({st['orders']} Orders | ចំណូល: ${st['rev']:,.2f})")
             lines.append("")
 
         lines.append("📅 តារាងបែងចែកតាមខែនីមួយៗ (Monthly Segmentation) ៖")
         for mk in sorted_months:
             m = monthly_data[mk]
             rep_pct = (m["repeat_customers"] / m["orders"] * 100) if m["orders"] else 0.0
-            lines.append(f"• {m['label']} ៖ {m['orders']:,} Orders | {m['cans']:,} កំប៉ុង | ចំណូល: ${m['rev']:,.2f} | ថ្លៃប៊ូត Ads: ${m['boost']:,.2f} | ចំណេញ: ${m['prof']:,.2f} | ភ្ញៀវចាស់: {m['repeat_customers']} ({rep_pct:.1f}%) | ថៃ: {m['thai']} | ខ្មែរ: {m['cambodia']}")
+            lines.append(f"• {m['label']} ៖ {m['orders']:,} Orders | Kidney Pro/យ៉ុងលាំង: {m['kp_cans']:,} កំប៉ុង | EmMi: {m['emmi_boxes']:,} ប្រអប់ | ចំណូល: ${m['rev']:,.2f} | ថ្លៃប៊ូត Ads: ${m['boost']:,.2f} | ចំណេញ: ${m['prof']:,.2f} | ភ្ញៀវចាស់: {m['repeat_customers']} ({rep_pct:.1f}%) | ថៃ: {m['thai']} | ខ្មែរ: {m['cambodia']}")
 
                 # 4. Detailed Individual Sellers Performance Matrix (All 9 Team Members)
         # Tracking: Total, Nov, Oct, Today, Yesterday
@@ -1017,8 +1048,8 @@ def _do_fetch_sheet_data_sync() -> str:
 
         lines.append("\n=== ទិន្នន័យលម្អិតតាមកាលបរិច្ឆេទថ្ងៃនីមួយៗ (Daily Breakdown by Date) ===")
         for d_key, d_info in daily_data.items():
-            s_breakdown = ", ".join(f"{sn}: {so['cans']}កំប៉ុង" for sn, so in d_info["sellers"].items())
-            lines.append(f"• ថ្ងៃ {d_key} ៖ {d_info['orders']} Orders | {d_info['cans']} កំប៉ុង | ចំណូល: ${d_info['rev']:,.2f} | ចំណេញ: ${d_info['prof']:,.2f} | ថ្លៃប៊ូត Ads: ${d_info['boost']:,.2f} ({s_breakdown})")
+            s_breakdown = ", ".join(f"{sn}: {so['kp_cans']}KP+{so['emmi_boxes']}EmMi" for sn, so in d_info["sellers"].items())
+            lines.append(f"• ថ្ងៃ {d_key} ៖ {d_info['orders']} Orders | Kidney Pro/យ៉ុងលាំង: {d_info['kp_cans']} កំប៉ុង | EmMi: {d_info['emmi_boxes']} ប្រអប់ | ចំណូល: ${d_info['rev']:,.2f} | ចំណេញ: ${d_info['prof']:,.2f} | ថ្លៃប៊ូត Ads: ${d_info['boost']:,.2f} ({s_breakdown})")
 
         result_text = "\n".join(lines)
         _sheet_cache["time"] = now
