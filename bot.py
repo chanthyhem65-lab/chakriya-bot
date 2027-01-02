@@ -4249,20 +4249,28 @@ def send_proactive_boss_briefing():
         date_str = cambodia_now.strftime("%d/%m/%Y")
         
         prompt = (
-            f"ថ្ងៃនេះជាថ្ងៃទី {date_str}។ ក្នុងនាមអ្នកជា ចរិយា (ជំនួយការប្រតិបត្តិ និងទីប្រឹក្សាយុទ្ធសាស្ត្រកំពូលរបស់មេ ហែម ចន្ធី Bostar Group) "
-            f"សូមរៀបចំសាររាយការណ៍ និងជូនពរពេលព្រឹកដ៏មានថាមពល (Executive Morning Briefing) ជូនមេ។\n"
+            f"ថ្ងៃនេះជាថ្ងៃទី {date_str}។ ក្នុងនាមអ្នកជា ចរិយា (ជំនួយការប្រតិបត្តិ និងទីប្រឹក្សាយុទ្ធសាស្ត្រកំពូលរបស់មេ ហែម ចន្ធី Need One Team / Bostar Group) "
+            f"សូមរៀបចំសាររាយការណ៍ និងរំលឹកការងារពេលព្រឹកដ៏មានថាមពល (Executive Morning Briefing & 2027 Plan Task Reminder) ជូនមេ។\n"
             f"ទិន្នន័យលក់ចុងក្រោយពី Google Sheets៖\n{sheet_summary}\n"
+            f"គោលដៅផែនការ ២០២៧ ដែលត្រូវរំលឹក៖ Q1 (មករា 500 ប្រអប់ ~17/ថ្ងៃ, កុម្ភៈ 600, មីនា 700, ក្រុមថ្មី Q1 +2 នាក់), CRM តាមដានភ្ញៀវចាស់ថ្ងៃទី 7/15/25 ឱ្យដល់ 30%-40%, ផលិត 5-7 វីដេអូ/សប្ដាហ៍, ប្រជុំ Daily 10 នាទី និង Weekly 30 នាទី។\n"
             f"ទម្រង់សារ៖\n"
             f"១. ជម្រាបសួរមេ និងពាក្យជូនពរពេលព្រឹកដ៏ស្រស់ស្រាយ កក់ក្តៅ និងមានថាមពលខ្ពស់\n"
-            f"២. សង្ខេបតួលេខការលក់ Bostar Group ប្រចាំខែ និងការលក់ម្សិលមិញ\n"
-            f"៣. គំនិតយុទ្ធសាស្ត្រ ឬទស្សនវិស័យដឹកនាំប្រចាំថ្ងៃ (Daily Strategic Wisdom 1 ចំណុចខ្លីខ្លឹម)\n"
+            f"២. សង្ខេបតួលេខការលក់ប្រចាំខែ (ញែក Kidney Pro/យ៉ុងលាំង vs EmMi) និងម្សិលមិញ ធៀបនឹងគោលដៅប្រចាំខែឆ្នាំ ២០២៧\n"
+            f"៣. រំលឹកការងារសំខាន់ៗប្រចាំថ្ងៃរបស់មេ ២-៣ ចំណុច (តាមដានលក់ប្រចាំថ្ងៃ, CRM ភ្ញៀវចាស់, មាតិកា/Ads ឬជ្រើសរើសក្រុមថ្មី)\n"
             f"៤. ការលើកទឹកចិត្ត និងការប្តេជ្ញាចិត្តសម្រេចគោលដៅថ្ងៃនេះ!\n"
             f"លក្ខខណ្ឌដាច់ខាត៖ ហាមប្រើសញ្ញាផ្កាយពីរ (**) ដាច់ខាត ហាមបន្ទាត់ចែក (----) ប្រើពាក្យ មេ និង ចរិយា ឱ្យសមរម្យ ផ្អែមល្ហែម និងមានវិជ្ជាជីវៈខ្ពស់។"
         )
-        res = ai_client.models.generate_content(
-            model="gemini-3.6-flash",
-            contents=prompt
-        )
+        res = None
+        for m_name in FAST_RESPONSE_MODELS:
+            try:
+                res = ai_client.models.generate_content(
+                    model=m_name,
+                    contents=prompt
+                )
+                if res and res.text:
+                    break
+            except Exception as me:
+                logger.warning(f"Morning briefing fallback {m_name} error: {me}")
         if res and res.text:
             msg = clean_text_formatting(res.text)
             url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
