@@ -4284,18 +4284,70 @@ def send_proactive_boss_briefing():
     except Exception as e:
         logger.warning(f"Error sending proactive morning briefing: {e}")
 
+def send_evening_pace_report():
+    """Generates and delivers the 09:10 PM (21:10 ICT) Daily Evening Sales Wrap-Up & 2027 Pace Tracker to Boss."""
+    try:
+        sheet_summary = _do_fetch_sheet_data_sync()
+        cambodia_now = datetime.now(timezone.utc) + timedelta(hours=7)
+        date_str = cambodia_now.strftime("%d/%m/%Y")
+        day_label = f"{cambodia_now.day}-{cambodia_now.strftime('%b')}"
+        month_targets = {1: 500, 2: 600, 3: 700, 4: 700, 5: 750, 6: 800, 7: 800, 8: 850, 9: 900, 10: 950, 11: 1000, 12: 1000}
+        m_target = month_targets.get(cambodia_now.month, 500)
+        import calendar
+        days_in_m = calendar.monthrange(cambodia_now.year, cambodia_now.month)[1]
+        daily_target = round(m_target / days_in_m, 1)
+
+        prompt = (
+            f"ឥឡូវនេះម៉ោង ៩:១០ យប់ ថ្ងៃទី {date_str} ({day_label})។ ក្នុងនាមអ្នកជា ចរិយា (ជំនួយការប្រតិបត្តិរបស់មេ ហែម ចន្ធី Need One Team) "
+            f"សូមផ្ញើរបាយការណ៍បូកសរុបការលក់ប្រចាំថ្ងៃ និងតាមដានល្បឿនគោលដៅ ២០២៧ (Daily Evening Wrap-Up & Pace Tracker) ជូនមេ។\n"
+            f"ទិន្នន័យ Google Sheets ថ្មីបំផុត៖\n{sheet_summary}\n"
+            f"គោលដៅផែនការ ២០២៧ ខែនេះ៖ {m_target} ប្រអប់/កំប៉ុង (គោលដៅមធ្យមប្រចាំថ្ងៃ ~{daily_target} ប្រអប់/ថ្ងៃ)។\n"
+            f"ទម្រង់របាយការណ៍ខ្លី ច្បាស់ ងាយមើល៖\n"
+            f"១. ជម្រាបសួរពេលល្ងាចមេ និងសង្ខេបលទ្ធផលថ្ងៃ {day_label} (ចំនួន Orders, ចំនួន Kidney Pro vs EmMi, ចំណូល និងប្រាក់ចំណេញថ្ងៃនេះ)\n"
+            f"២. ការវាស់ល្បឿនគោលដៅ ២០២៧៖ ធៀបលទ្ធផលថ្ងៃនេះនឹងគោលដៅ ~{daily_target}/ថ្ងៃ និងសរុបដើមខែដល់ថ្ងៃនេះធៀបនឹងគោលដៅ {m_target} ប្រអប់\n"
+            f"៣. សមាជិកលក់បានថ្ងៃនេះ vs សមាជិកនៅមិនទាន់មាន Order ថ្ងៃនេះ\n"
+            f"៤. ការណែនាំខ្លី ១ ចំណុចសម្រាប់ថ្ងៃស្អែក និងពាក្យជូនពរមេសម្រាកយប់នេះ!\n"
+            f"លក្ខខណ្ឌដាច់ខាត៖ ហាមប្រើសញ្ញាផ្កាយពីរ (**) ហាមបន្ទាត់ចែក (----) ហាមប្រឌិតតួលេខបើថ្ងៃនេះ 0 Orders ត្រូវប្រាប់ត្រង់ៗថា 0 Orders។"
+        )
+        res = None
+        for m_name in FAST_RESPONSE_MODELS:
+            try:
+                res = ai_client.models.generate_content(model=m_name, contents=prompt)
+                if res and res.text:
+                    break
+            except Exception as me:
+                logger.warning(f"Evening pace report fallback {m_name} error: {me}")
+        if res and res.text:
+            msg = clean_text_formatting(res.text)
+            url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+            data = urllib.parse.urlencode({
+                "chat_id": HARDCODED_OWNER_ID,
+                "text": msg
+            }).encode("utf-8")
+            req = urllib.request.Request(url, data=data)
+            urllib.request.urlopen(req, timeout=10)
+            logger.info(f"Successfully dispatched 21:10 Evening Pace Report to Boss for {date_str}!")
+    except Exception as e:
+        logger.warning(f"Error sending evening pace report: {e}")
+
 def start_proactive_briefing_daemon():
     def briefing_worker():
         while True:
             try:
-                time.sleep(60)
+                time.sleep(30)
                 now = datetime.now(timezone.utc) + timedelta(hours=7)
+                today_str = now.strftime("%Y-%m-%d")
                 if now.hour == 7 and now.minute == 0:
                     config = load_config()
-                    today_str = now.strftime("%Y-%m-%d")
                     if config.get("last_briefing_date") != today_str:
                         send_proactive_boss_briefing()
                         config["last_briefing_date"] = today_str
+                        save_config(config)
+                elif now.hour == 21 and now.minute == 10:
+                    config = load_config()
+                    if config.get("last_evening_briefing_date") != today_str:
+                        send_evening_pace_report()
+                        config["last_evening_briefing_date"] = today_str
                         save_config(config)
             except Exception as e:
                 logger.warning(f"Briefing worker loop error: {e}")
